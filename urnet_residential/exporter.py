@@ -290,7 +290,8 @@ def build_flclash_yaml(
             f"  - name: {yaml_quote('自动测速')}",
             "    type: url-test",
             '    url: "https://www.gstatic.com/generate_204"',
-            "    interval: 300",
+            "    interval: 1800",
+            "    lazy: true",
             "    tolerance: 50",
             "    proxies:",
         ]
@@ -303,7 +304,8 @@ def build_flclash_yaml(
             f"  - name: {yaml_quote('故障转移')}",
             "    type: fallback",
             '    url: "https://www.gstatic.com/generate_204"',
-            "    interval: 300",
+            "    interval: 1800",
+            "    lazy: true",
             "    proxies:",
         ]
     )
@@ -320,12 +322,13 @@ def build_flclash_yaml(
         "mixed-port: 7897",
         "allow-lan: false",
         "mode: rule",
-        "log-level: info",
+        "log-level: warning",
         "ipv6: false",
         "unified-delay: true",
         "",
         "profile:",
         "  store-selected: true",
+        "  store-fake-ip: true",
         "",
         "dns:",
         "  enable: true",
@@ -558,7 +561,7 @@ def _merge_proxy_state(existing: dict[str, Any], imported: dict[str, Any]) -> di
         if imported.get("delayedAt"):
             merged["delayedAt"] = imported["delayedAt"]
 
-    for score_key in ("ping0Score", "ping0Shared", "scamScore"):
+    for score_key in ("ping0Score", "ping0Shared", "ippureScore", "scamScore"):
         if imported.get(score_key) is not None:
             merged[score_key] = imported[score_key]
 
@@ -651,7 +654,7 @@ def import_family_json(
             raise ValueError(f"Record #{idx} (clientId={p['clientId']}) invalid 2-letter country")
         validate_https_proxy_url(p["httpsProxyUrl"])
 
-        for sk in ("ping0Score", "scamScore"):
+        for sk in ("ping0Score", "ippureScore", "scamScore"):
             if p.get(sk) is not None and not (0 <= int(p[sk]) <= 100):
                 raise ValueError(f"Record #{idx} {sk} must be 0..100")
         if p.get("ping0Shared") is not None and not (0 <= int(p["ping0Shared"]) <= 100000):

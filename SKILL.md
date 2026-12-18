@@ -11,9 +11,11 @@ Use this skill when the user or scheduled workflow asks to:
 - Export FlClash / Clash Verge YAML or Shadowrocket URIs / Base64 subscriptions.
 - Release or import/export `urnetd-hosted-family` v1 proxy records.
 
+`<repo-dir>` is the directory containing this repository, for example the path where you cloned it. Replace it with the real path before running any command.
+
 ## Important Safety Rules
 
-1. **Isolation**: Never touch `/Users/fangjiefeng/Dev/personal/tools/urnetd` or `~/Library/Application Support/urnetd/`. This tool uses its own state directory (`~/.config/urnet-residential/` or `--state-dir`).
+1. **Isolation**: Never touch `<repo-dir>/../urnetd` or `~/Library/Application Support/urnetd/`. This tool uses its own state directory (`~/.config/urnet-residential/` or `--state-dir`).
 2. **Secret Redaction**: Always pass `--json` without `--show-secret` when parsing CLI output in an agent context. Passwords, JWTs, and proxy URL passwords are automatically masked in `--json` stdout.
 3. **File Permissions**: Exported configs (`flclash.yaml`, `shadowrocket.txt`, `shadowrocket.sub.txt`, `family-ips.json`) are written with `0600` permissions; never paste their raw contents into chat logs.
 4. **Rate Limits & Existing Proxy Protection**: URnetwork enforces 1 hosted proxy per free account and 5 create calls per minute per account. Use `--multi-account` when multiple accounts are configured so the tool safely skips accounts with active proxies and rotates on rate limits.
@@ -22,19 +24,19 @@ Use this skill when the user or scheduled workflow asks to:
 
 ### 1. Pre-flight Check Accounts
 ```bash
-/Users/fangjiefeng/Dev/personal/tools/urnet-residential/bin/urnet-residential \
+<repo-dir>/bin/urnet-residential \
   accounts check --all --json
 ```
 Verify at least one account has `enabled: true` and `status` in `("healthy", "expiring")`.
 
 ### 2. One-Shot Residential Acquisition + Export (`auto`)
 ```bash
-/Users/fangjiefeng/Dev/personal/tools/urnet-residential/bin/urnet-residential \
+<repo-dir>/bin/urnet-residential \
   auto --country US --min-speed 1500 --multi-account --out-dir ./out --json
 ```
 Or via the wrapper script:
 ```bash
-/Users/fangjiefeng/Dev/personal/tools/urnet-residential/scripts/auto_residential.sh \
+<repo-dir>/scripts/auto_residential.sh \
   --country US --min-speed 1500 --out-dir ./out -- --multi-account
 ```
 
@@ -67,6 +69,7 @@ On success (`exit 0`), `auto --json` returns:
       "avgDownloadKbps": 2400.5,
       "maskedHttpsUrl": "https://***@proxy.example:443",
       "ping0Url": "https://ping0.cc/ip/203.0.113.10",
+      "ippureUrl": "https://ippure.com/?ip=203.0.113.10",
       "scamalyticsUrl": "https://scamalytics.com/ip/203.0.113.10"
     }
   },
@@ -84,8 +87,18 @@ On success (`exit 0`), `auto --json` returns:
 ```
 On failure (`exit 1`), stdout is `{"ok": false, "error": "<redacted message>"}`.
 
-### 4. Releasing an Unwanted Proxy
+### 4. Reputation Check & Keep (`reputation` / `keep`)
+When running `hunt` without `--auto-keep` (or `auto --no-keep`), `candidate` includes `ping0Url`, `ippureUrl`, and `scamalyticsUrl`.
+Because `ping0.cc` frequently triggers human verification, `ippureUrl` (`https://ippure.com/?ip=<exitIp>`) is provided as a verification-friendly alternative alongside `ping0Url` and `scamalyticsUrl`.
 ```bash
-/Users/fangjiefeng/Dev/personal/tools/urnet-residential/bin/urnet-residential \
+<repo-dir>/bin/urnet-residential \
+  reputation --ippure 5 --scamalytics 0 --residential --json
+# Or with Ping0:
+# reputation --ping0 5 --shared 2 --scamalytics 0 --residential --json
+```
+
+### 5. Releasing an Unwanted Proxy
+```bash
+<repo-dir>/bin/urnet-residential \
   remove --account <id_or_alias> --client-id <clientId> --force-remote --json
 ```

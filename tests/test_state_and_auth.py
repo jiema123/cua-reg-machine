@@ -22,8 +22,10 @@ from urnet_residential.api import UrnetAPIClient
 from urnet_residential.state import (
     StateStore,
     decode_jwt,
+    mask_auth_token,
     mask_https_proxy_url,
     mask_user_auth,
+    redact_remote_clients,
     redact_secrets,
 )
 
@@ -45,10 +47,68 @@ class StateAndAuthTest(unittest.TestCase):
     def test_redaction_and_masking(self) -> None:
         self.assertEqual(mask_user_auth("alice@example.com"), "al***@example.com")
         self.assertEqual(mask_https_proxy_url("https://u1:secretpass@1.2.3.4:8443"), "https://***@1.2.3.4:8443")
+
+        sub_tok = "06H7aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789AbCdEfGhIjKlMnOpQr"
+        self.assertEqual(len(sub_tok), 58)
+        sub_url = f"https://{sub_tok}.by-us-fmt-5-edge-3.bringyour.com:7161"
+        self.assertEqual(mask_https_proxy_url(sub_url), "https://***.by-us-fmt-5-edge-3.bringyour.com:7161")
+        self.assertEqual(
+            mask_https_proxy_url(f"https://{sub_tok}.by-us-fmt-5-edge-3.bringyour.com"),
+            "https://***.by-us-fmt-5-edge-3.bringyour.com",
+        )
+        self.assertEqual(
+            mask_https_proxy_url(f"https://u1:secret@{sub_tok}.by-us-fmt-5-edge-3.bringyour.com:7161"),
+            "https://***@***.by-us-fmt-5-edge-3.bringyour.com:7161",
+        )
+
+        # Normal short / edge domains must not be masked
+        self.assertEqual(mask_https_proxy_url("https://proxy.example:443"), "https://proxy.example:443")
+        self.assertEqual(
+            mask_https_proxy_url("https://by-us-fmt-5-edge-3.bringyour.com:7161"),
+            "https://by-us-fmt-5-edge-3.bringyour.com:7161",
+        )
+        self.assertEqual(mask_https_proxy_url("https://[2001:db8::9]:443"), "https://[2001:db8::9]:443")
+
         tok = make_test_jwt("n1", "Net1")
-        redacted = redact_secrets(f"failed with https://u1:secret@1.2.3.4:443 token={tok}")
+        redacted = redact_secrets(
+            f"failed with https://u1:secret@1.2.3.4:443 and {sub_url} "
+            f"and https://u2:pw2@{sub_tok}.edge.bringyour.com:7161 "
+            f"safe https://proxy.example:443 https://by-us-fmt-5-edge-3.bringyour.com:7161 token={tok}"
+        )
         self.assertNotIn("secret", redacted)
+        self.assertNotIn("pw2", redacted)
+        self.assertNotIn(sub_tok, redacted)
         self.assertNotIn(tok, redacted)
+        self.assertIn("https://***@1.2.3.4:443", redacted)
+        self.assertIn("https://***.by-us-fmt-5-edge-3.bringyour.com:7161", redacted)
+        self.assertIn("https://***@***.edge.bringyour.com:7161", redacted)
+        self.assertIn("https://proxy.example:443", redacted)
+        self.assertIn("https://by-us-fmt-5-edge-3.bringyour.com:7161", redacted)
+
+        # Remote client redaction
+        self.assertEqual(mask_auth_token(sub_tok), "06H7...")
+        self.assertEqual(mask_auth_token("short"), "***")
+        raw_clients = [
+            {
+                "client_id": "c1",
+                "auth_token": sub_tok,
+                "proxy_client": {
+                    "proxy_id": "p1",
+                    "auth_token": sub_tok,
+                    "https_proxy_url": sub_url,
+                },
+            }
+        ]
+        masked_clients = redact_remote_clients(raw_clients, show_secret=False)
+        self.assertEqual(masked_clients[0]["auth_token"], "06H7...")
+        self.assertEqual(masked_clients[0]["proxy_client"]["auth_token"], "06H7...")
+        self.assertEqual(
+            masked_clients[0]["proxy_client"]["https_proxy_url"],
+            "https://***.by-us-fmt-5-edge-3.bringyour.com:7161",
+        )
+        unmasked_clients = redact_remote_clients(raw_clients, show_secret=True)
+        self.assertEqual(unmasked_clients[0]["auth_token"], sub_tok)
+        self.assertEqual(unmasked_clients[0]["proxy_client"]["https_proxy_url"], sub_url)
 
     def test_password_code_import_and_permissions(self) -> None:
         res_pw = login_account(

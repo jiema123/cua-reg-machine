@@ -145,10 +145,12 @@ def redact_proxy_record(
         out["delayedAt"] = str(proxy["delayedAt"])
     if ip:
         out["ping0Url"] = f"https://ping0.cc/ip/{quote(ip, safe='')}"
+        out["ippureUrl"] = f"https://ippure.com/?ip={quote(ip, safe='')}"
         out["scamalyticsUrl"] = f"https://scamalytics.com/ip/{quote(ip, safe='')}"
     for key in (
         "ping0Score",
         "ping0Shared",
+        "ippureScore",
         "scamScore",
         "scamFlags",
         "scamResidential",
@@ -386,6 +388,7 @@ def record_reputation(
     client_id: str = "",
     ping0: int | None = None,
     shared: int | None = None,
+    ippure: int | None = None,
     scam: int | None = None,
     flags: str = "",
     residential: bool = False,
@@ -397,6 +400,8 @@ def record_reputation(
 ) -> tuple[str, dict[str, Any]]:
     if ping0 is not None and not (0 <= ping0 <= 100):
         raise ValueError("ping0 score must be between 0 and 100")
+    if ippure is not None and not (0 <= ippure <= 100):
+        raise ValueError("ippure score must be between 0 and 100")
     if scam is not None and not (0 <= scam <= 100):
         raise ValueError("scamalytics score must be between 0 and 100")
     if shared is not None and not (0 <= shared <= 100000):
@@ -413,6 +418,8 @@ def record_reputation(
             item["ping0Score"] = ping0
         if shared is not None:
             item["ping0Shared"] = shared
+        if ippure is not None:
+            item["ippureScore"] = ippure
         if scam is not None:
             item["scamScore"] = scam
         item["scamResidential"] = residential
@@ -477,6 +484,7 @@ def keep_hosted_proxy(
         if not force:
             p0 = p.get("ping0Score")
             sh = p.get("ping0Shared")
+            ip_score = p.get("ippureScore")
             sc = p.get("scamScore")
             fl = default_scam_flags(
                 str(p.get("scamFlags") or ""),
@@ -487,11 +495,13 @@ def keep_hosted_proxy(
                 hosting=bool(p.get("scamHosting")),
                 blacklist=bool(p.get("scamBlacklist")),
             )
-            if p0 is None or sh is None or sc is None or not fl:
+            has_ping0 = p0 is not None and sh is not None
+            has_ippure = ip_score is not None
+            if (not has_ping0 and not has_ippure) or sc is None or not fl:
                 raise RuntimeError("Reputation scores/flags not recorded yet (use 'reputation' or pass --force)")
-            if int(p0) > 10 or int(sc) > 10:
-                raise RuntimeError("Ping0/Scamalytics score exceeds <= 10 threshold (use --force to override)")
-            if int(sh) > 10:
+            if (p0 is not None and int(p0) > 10) or (ip_score is not None and int(ip_score) > 10) or int(sc) > 10:
+                raise RuntimeError("Ping0/IPPure/Scamalytics score exceeds <= 10 threshold (use --force to override)")
+            if sh is not None and int(sh) > 10:
                 raise RuntimeError("Ping0 shared count exceeds <= 10 threshold (use --force to override)")
             if (
                 not p.get("scamResidential")
@@ -927,6 +937,14 @@ def hunt_residential(
             final_proxy = find_hosted_proxy_in_state(st_cur, created_cid) or proxy_rec
             status_label = "awaiting_review"
 
+        cand_rec = redact_proxy_record(
+            final_proxy, acct_id=aid, acct_alias=alias, show_secret=show_secret
+        )
+        if status_label == "awaiting_review":
+            _log(
+                f"Awaiting review (IP {first_ip}): Ping0={cand_rec.get('ping0Url', '')} "
+                f"IPPure={cand_rec.get('ippureUrl', '')} Scamalytics={cand_rec.get('scamalyticsUrl', '')}"
+            )
         return {
             "ok": True,
             "status": status_label,
@@ -934,9 +952,7 @@ def hunt_residential(
             "rejectedCount": len(rejections),
             "skippedAccounts": skipped_accounts,
             "rejections": rejections,
-            "candidate": redact_proxy_record(
-                final_proxy, acct_id=aid, acct_alias=alias, show_secret=show_secret
-            ),
+            "candidate": cand_rec,
         }
 
     raise RuntimeError(f"Reached max candidates ({max_candidates}) without finding a passing residential proxy")

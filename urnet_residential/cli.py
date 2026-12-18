@@ -35,7 +35,7 @@ from .hunt import (
     test_hosted_proxy,
 )
 from .proxy_client import DEFAULT_MIN_DOWNLOAD_BYTES
-from .state import StateStore, ensure_secure_dir, redact_secrets, write_secure_file
+from .state import StateStore, ensure_secure_dir, redact_remote_clients, redact_secrets, write_secure_file
 
 
 def _emit_json(payload: Any) -> None:
@@ -166,12 +166,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--https-check-url", default=None)
     p_test.add_argument("--download-url", default=None)
 
-    p_rep = sub.add_parser("reputation", help="Save Ping0 / Scamalytics scores and risk flags")
+    p_rep = sub.add_parser("reputation", help="Save Ping0 / IPPure / Scamalytics scores and risk flags")
     _add_common_flags(p_rep, is_subparser=True)
     p_rep.add_argument("--account", default="")
     p_rep.add_argument("--client-id", default="")
     p_rep.add_argument("--ping0", type=int, default=None)
     p_rep.add_argument("--shared", type=int, default=None)
+    p_rep.add_argument("--ippure", type=int, default=None, help="IPPure risk score (0-100, verification-friendly alternative to Ping0)")
     p_rep.add_argument("--scamalytics", type=int, default=None)
     p_rep.add_argument("--flags", default="")
     p_rep.add_argument("--residential", action="store_true")
@@ -185,7 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_flags(p_keep, is_subparser=True)
     p_keep.add_argument("--account", default="")
     p_keep.add_argument("--client-id", default="")
-    p_keep.add_argument("--force", action="store_true", help="Bypass Ping0/Scamalytics threshold when 6 checks passed")
+    p_keep.add_argument("--force", action="store_true", help="Bypass Ping0/IPPure/Scamalytics threshold when 6 checks passed")
     p_keep.add_argument("--max-latency-ms", type=int, default=0)
 
     for hname in ("hunt", "run"):
@@ -414,6 +415,7 @@ def main(argv: list[str] | None = None) -> int:
                 client_id=args.client_id,
                 ping0=args.ping0,
                 shared=args.shared,
+                ippure=args.ippure,
                 scam=args.scamalytics,
                 flags=args.flags,
                 residential=args.residential,
@@ -519,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
             result = {"ok": True, "total": len(items), "items": items}
             if args.remote:
                 _, _, tok, _ = store.get_account_token(args.account)
-                result["remoteClients"] = api.remote_proxies(tok)
+                result["remoteClients"] = redact_remote_clients(api.remote_proxies(tok), show_secret=show_secret)
 
         elif cmd == "remove":
             aid, cid = remove_hosted_proxy(

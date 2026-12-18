@@ -32,6 +32,11 @@ ACCT_STATUS_ERROR = "error"
 ACCT_STATUS_UNKNOWN = "unknown"
 
 _RE_URL_WITH_CREDS = re.compile(r"(https?://)([^/\s@]+)@([^\s]+)", re.IGNORECASE)
+_RE_SUBDOMAIN_TOKEN_LABEL = re.compile(r"(?:[A-Za-z0-9_]{24,}|[A-Za-z0-9_-]{40,})")
+_RE_URL_SUBDOMAIN_TOKEN = re.compile(
+    r"(https?://(?:[^/\s@]+@)?)(?:[A-Za-z0-9_]{24,}|[A-Za-z0-9_-]{40,})\.([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)",
+    re.IGNORECASE,
+)
 _RE_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
 
 
@@ -247,6 +252,29 @@ def mask_user_auth(user_auth: str | None) -> str:
     return f"{u[:2]}***{u[-2:]}"
 
 
+def _mask_subdomain_token_host_port(host_port: str) -> str:
+    if not host_port or host_port.startswith("["):
+        return host_port
+    if ":" in host_port:
+        host, port_suffix = host_port.split(":", 1)
+        port_part = f":{port_suffix}"
+    else:
+        host, port_part = host_port, ""
+    labels = host.split(".")
+    if len(labels) >= 3 and _RE_SUBDOMAIN_TOKEN_LABEL.fullmatch(labels[0]):
+        return f"***.{'.'.join(labels[1:])}{port_part}"
+    return host_port
+
+
+def mask_auth_token(raw: str | None) -> str:
+    tok = (raw or "").strip()
+    if not tok:
+        return ""
+    if len(tok) >= 16:
+        return f"{tok[:4]}..."
+    return "***"
+
+
 def mask_https_proxy_url(raw: str | None) -> str:
     val = (raw or "").strip()
     if not val:
@@ -261,15 +289,41 @@ def mask_https_proxy_url(raw: str | None) -> str:
     host_port = parsed.netloc
     if "@" in host_port:
         host_port = host_port.split("@", 1)[1]
-        return f"{scheme}://***@{host_port}"
-    return f"{scheme}://{host_port}"
+        return f"{scheme}://***@{_mask_subdomain_token_host_port(host_port)}"
+    return f"{scheme}://{_mask_subdomain_token_host_port(host_port)}"
+
+
+def redact_remote_client(client: dict[str, Any], *, show_secret: bool = False) -> dict[str, Any]:
+    item = copy.deepcopy(client)
+    if show_secret:
+        return item
+
+    def _mask_mapping(obj: dict[str, Any]) -> None:
+        if isinstance(obj.get("auth_token"), str) and obj["auth_token"].strip():
+            obj["auth_token"] = mask_auth_token(obj["auth_token"])
+        if isinstance(obj.get("https_proxy_url"), str) and obj["https_proxy_url"].strip():
+            obj["https_proxy_url"] = mask_https_proxy_url(obj["https_proxy_url"])
+        if isinstance(obj.get("httpsProxyUrl"), str) and obj["httpsProxyUrl"].strip():
+            obj["httpsProxyUrl"] = mask_https_proxy_url(obj["httpsProxyUrl"])
+
+    _mask_mapping(item)
+    for nested_key in ("proxy_client", "proxy_config_result"):
+        nested = item.get(nested_key)
+        if isinstance(nested, dict):
+            _mask_mapping(nested)
+    return item
+
+
+def redact_remote_clients(clients: list[dict[str, Any]], *, show_secret: bool = False) -> list[dict[str, Any]]:
+    return [redact_remote_client(c, show_secret=show_secret) for c in clients if isinstance(c, dict)]
 
 
 def redact_secrets(text: str) -> str:
-    """Mask URL credentials and JWT strings in arbitrary error/log text."""
+    """Mask URL credentials, subdomain proxy tokens, and JWT strings in arbitrary error/log text."""
     if not text:
         return text
     masked = _RE_URL_WITH_CREDS.sub(r"\1***@\3", text)
+    masked = _RE_URL_SUBDOMAIN_TOKEN.sub(r"\1***.\2", masked)
     masked = _RE_JWT.sub(lambda m: jwt_fingerprint(m.group(0)), masked)
     return masked
 

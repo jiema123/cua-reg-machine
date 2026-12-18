@@ -107,11 +107,36 @@ class HuntAndProxyTest(unittest.TestCase):
         self.assertNotIn("httpsProxyUrl", cand)
         self.assertIn("https://***@127.0.0.1:", cand["maskedHttpsUrl"])
         self.assertEqual(cand["ping0Url"], "https://ping0.cc/ip/198.51.100.77")
+        self.assertEqual(cand["ippureUrl"], "https://ippure.com/?ip=198.51.100.77")
         self.assertEqual(cand["scamalyticsUrl"], "https://scamalytics.com/ip/198.51.100.77")
 
         # Keep without reputation fails unless --force or reputation recorded
         with self.assertRaises(RuntimeError):
             keep_hosted_proxy(self.store, account="acct1", client_id=cand["clientId"])
+
+        # IPPure > 10 fails keep threshold; IPPure <= 10 + Scamalytics <= 10 succeeds without Ping0
+        record_reputation(
+            self.store,
+            account="acct1",
+            client_id=cand["clientId"],
+            ippure=15,
+            scam=0,
+            residential=True,
+        )
+        with self.assertRaises(RuntimeError):
+            keep_hosted_proxy(self.store, account="acct1", client_id=cand["clientId"])
+
+        record_reputation(
+            self.store,
+            account="acct1",
+            client_id=cand["clientId"],
+            ippure=4,
+            scam=0,
+            residential=True,
+        )
+        _, kept_ippure = keep_hosted_proxy(self.store, account="acct1", client_id=cand["clientId"])
+        self.assertTrue(kept_ippure["kept"])
+        self.assertEqual(kept_ippure["ippureScore"], 4)
 
         record_reputation(
             self.store,

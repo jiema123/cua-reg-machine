@@ -299,6 +299,7 @@ class MockUrnetAPIServer:
         self.created_clients: list[dict[str, Any]] = []
         self.create_seq = 0
         self.proxy_creds_by_provider: dict[str, tuple[str, str]] = {}
+        self.proxy_url_by_provider: dict[str, str] = {}
         self.rate_limit_next_create = False
         self._lock = threading.Lock()
         parent = self
@@ -456,8 +457,11 @@ class MockUrnetAPIServer:
                         )
                         cid = f"cli-{seq}"
                         pid = f"px-{seq}"
-                        u, pw = parent.proxy_creds_by_provider.get(prov_id, (f"u{seq}", f"p{seq}"))
-                        https_url = f"https://{u}:{pw}@127.0.0.1:{parent.proxy_port}"
+                        if prov_id in parent.proxy_url_by_provider:
+                            https_url = parent.proxy_url_by_provider[prov_id]
+                        else:
+                            u, pw = parent.proxy_creds_by_provider.get(prov_id, (f"u{seq}", f"p{seq}"))
+                            https_url = f"https://{u}:{pw}@127.0.0.1:{parent.proxy_port}"
                         entry = {
                             "client_id": cid,
                             "description": body.get("description", ""),
